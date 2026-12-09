@@ -71,6 +71,18 @@ def supabase_headers(key: str) -> dict:
     return headers
 
 
+def supabase_error_message(response: httpx.Response) -> str:
+    """Short reason from a failed Supabase REST response, e.g. "column ideas.user_id does
+    not exist" or "Invalid API key". Never includes the key itself."""
+    try:
+        body = response.json()
+        if isinstance(body, dict):
+            return str(body.get("message") or body.get("error") or body.get("hint") or body)[:300]
+    except ValueError:
+        pass
+    return response.text[:300] or response.reason_phrase
+
+
 def fetch_categories(category_id: Optional[int] = None) -> list:
     """Load categories from Supabase (all of them, or just one by id), ordered for display."""
     settings = supabase_settings(CATEGORIES_TABLE)
@@ -186,7 +198,10 @@ def list_ideas(
     user_id = creds.decoded["sub"]
     settings = supabase_settings()
     if not settings:
-        raise HTTPException(status_code=500, detail="Idea storage is not configured")
+        raise HTTPException(
+            status_code=500,
+            detail="Idea storage is not configured: set SUPABASE_URL and SUPABASE_SECRET_KEY for this Vercel environment",
+        )
     endpoint, key = settings
 
     try:
@@ -204,12 +219,19 @@ def list_ideas(
             timeout=10,
         )
     except httpx.HTTPError as exc:
+        # Usually a wrong SUPABASE_URL, or a free Supabase project that has been paused.
         print(f"Failed to load ideas from Supabase: {exc}")
-        raise HTTPException(status_code=502, detail="Could not load your ideas")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Could not reach Supabase ({type(exc).__name__}). Check SUPABASE_URL and that the Supabase project is not paused.",
+        )
     # 416 means the page is past the end (e.g. after rows were deleted): return it empty.
     if response.status_code >= 300 and response.status_code != 416:
         print(f"Failed to load ideas from Supabase ({response.status_code}): {response.text}")
-        raise HTTPException(status_code=502, detail="Could not load your ideas")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Supabase returned {response.status_code}: {supabase_error_message(response)}",
+        )
 
     # Content-Range looks like "0-9/42" (or "*/0" when empty); the part after "/" is the total.
     ideas = response.json() if response.status_code != 416 else []
