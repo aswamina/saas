@@ -62,7 +62,13 @@ function IdeaHistory({
                 const res = await fetch(`/api/ideas?page=${page}`, {
                     headers: { Authorization: `Bearer ${jwt}` },
                 });
-                if (!res.ok) throw new Error(`Request failed (${res.status})`);
+                if (!res.ok) {
+                    // FastAPI puts the reason in {"detail": "..."}; show it so a
+                    // config problem (env vars, Supabase schema) is visible.
+                    const body = await res.json().catch(() => null);
+                    const detail = typeof body?.detail === 'string' ? body.detail : res.statusText;
+                    throw new Error(`${res.status}${detail ? `: ${detail}` : ''}`);
+                }
                 const result = (await res.json()) as IdeasPage;
                 if (!cancelled) {
                     setData(result);
@@ -70,7 +76,10 @@ function IdeaHistory({
                 }
             } catch (err) {
                 console.error('Failed to load ideas:', err);
-                if (!cancelled) setError('Could not load your past ideas.');
+                if (!cancelled) {
+                    const reason = err instanceof Error ? err.message : String(err);
+                    setError(`Could not load your past ideas (${reason}).`);
+                }
             } finally {
                 if (!cancelled) setLoading(false);
             }
